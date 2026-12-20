@@ -1,0 +1,867 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Cronômetro Duas Trilhas — 45 min</title>
+  <style>
+    :root {
+      --bg: #1E2229;
+      --card: #262B34;
+      --card-alt: #1B2631;
+      --border: #475569;
+      --text: #F8FAFC;
+      --muted: #94A3B8;
+      --yellow: #FACC15;
+      --blue: #38BDF8;
+      --green: #4ADE80;
+      --red: #F87171;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: 'Montserrat', 'Segoe UI', Roboto, Arial, sans-serif;
+      background-color: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      display: flex;
+      justify-content: center;
+      padding: 16px;
+    }
+
+    .app {
+      width: 100%;
+      max-width: 480px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 10px;
+    }
+
+    header h1 {
+      font-size: 1.05rem;
+      color: var(--yellow);
+      letter-spacing: 0.4px;
+    }
+
+    .badge-total {
+      font-size: 0.8rem;
+      color: var(--muted);
+      background: var(--card);
+      padding: 4px 10px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+    }
+
+    .timer-card {
+      background: var(--card);
+      border: 1.5px solid var(--border);
+      border-radius: 14px;
+      padding: 20px 16px;
+      text-align: center;
+      transition: border-color 0.25s;
+    }
+
+    .timer-card.active {
+      border-color: var(--yellow);
+    }
+
+    .timer-card.finished {
+      border-color: var(--green);
+    }
+
+    .phase-label {
+      font-size: 0.8rem;
+      text-transform: uppercase;
+      letter-spacing: 1px;
+      color: var(--blue);
+      margin-bottom: 6px;
+      font-weight: 700;
+    }
+
+    .phase-name {
+      font-size: 1.25rem;
+      font-weight: 700;
+      margin-bottom: 12px;
+      min-height: 1.5em;
+    }
+
+    .time-display {
+      font-size: 4.2rem;
+      font-weight: 800;
+      font-variant-numeric: tabular-nums;
+      letter-spacing: 2px;
+      color: var(--yellow);
+      line-height: 1.05;
+      margin-bottom: 14px;
+    }
+
+    .progress-wrap {
+      width: 100%;
+      height: 8px;
+      background: #14171C;
+      border-radius: 999px;
+      overflow: hidden;
+      margin-bottom: 10px;
+    }
+
+    .progress-bar {
+      height: 100%;
+      width: 0%;
+      background: var(--yellow);
+      transition: width 0.2s linear;
+    }
+
+    .next-info {
+      font-size: 0.82rem;
+      color: var(--muted);
+    }
+
+    .bg-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      margin-top: 10px;
+      font-size: 0.72rem;
+      color: var(--muted);
+      background: #14171C;
+      border: 1px solid #334155;
+      border-radius: 999px;
+      padding: 4px 10px;
+    }
+
+    .bg-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: #64748B;
+    }
+
+    .bg-pill.on {
+      color: var(--green);
+      border-color: rgba(74, 222, 128, 0.45);
+    }
+
+    .bg-pill.on .bg-dot {
+      background: var(--green);
+    }
+
+    .controls {
+      display: grid;
+      grid-template-columns: 2fr 1fr 1fr;
+      gap: 8px;
+    }
+
+    button {
+      font-family: inherit;
+      font-size: 0.92rem;
+      font-weight: 700;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px 10px;
+      cursor: pointer;
+      color: var(--text);
+      background: var(--card);
+      transition: transform 0.08s, opacity 0.15s;
+    }
+
+    button:active { transform: scale(0.98); }
+
+    .btn-primary {
+      background: var(--yellow);
+      color: #111827;
+      border-color: var(--yellow);
+    }
+
+    .btn-primary.paused-state {
+      background: var(--blue);
+      color: #0F172A;
+      border-color: var(--blue);
+    }
+
+    .settings-bar {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .alert-modes {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
+    .alert-modes span {
+      font-size: 0.8rem;
+      color: var(--muted);
+      font-weight: 600;
+    }
+
+    .mode-group {
+      display: flex;
+      gap: 6px;
+    }
+
+    .mode-btn {
+      font-size: 0.78rem;
+      padding: 6px 10px;
+      border-radius: 8px;
+      background: #1A1E24;
+      color: var(--muted);
+    }
+
+    .mode-btn.selected {
+      background: var(--blue);
+      color: #0F172A;
+      border-color: var(--blue);
+    }
+
+    .test-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 0.78rem;
+      color: var(--muted);
+      gap: 8px;
+    }
+
+    .btn-small {
+      font-size: 0.76rem;
+      padding: 5px 10px;
+      border-radius: 7px;
+      white-space: nowrap;
+    }
+
+    .blocks-section {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .blocks-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 2px;
+    }
+
+    .blocks-header h2 {
+      font-size: 0.88rem;
+      color: var(--text);
+    }
+
+    .block-item {
+      display: grid;
+      grid-template-columns: 28px 1fr 64px 32px;
+      gap: 6px;
+      align-items: center;
+      background: var(--bg);
+      border: 1px solid #334155;
+      border-radius: 8px;
+      padding: 6px 8px;
+    }
+
+    .block-item.current {
+      border-color: var(--yellow);
+      background: var(--card-alt);
+    }
+
+    .block-item.done {
+      opacity: 0.55;
+    }
+
+    .block-index {
+      font-size: 0.78rem;
+      font-weight: 700;
+      color: var(--muted);
+      text-align: center;
+    }
+
+    .block-item.current .block-index {
+      color: var(--yellow);
+    }
+
+    input[type="text"], input[type="number"] {
+      width: 100%;
+      background: transparent;
+      border: 1px solid transparent;
+      border-radius: 6px;
+      color: var(--text);
+      font-family: inherit;
+      font-size: 0.85rem;
+      padding: 4px 6px;
+    }
+
+    input[type="number"] {
+      text-align: center;
+      font-variant-numeric: tabular-nums;
+      background: #14171C;
+      border-color: #334155;
+    }
+
+    input:focus {
+      outline: none;
+      border-color: var(--blue);
+      background: #14171C;
+    }
+
+    .btn-go {
+      padding: 4px;
+      font-size: 0.8rem;
+      border-radius: 6px;
+      background: #14171C;
+      color: var(--blue);
+      border-color: #334155;
+    }
+
+    .note {
+      font-size: 0.74rem;
+      color: var(--muted);
+      line-height: 1.45;
+      text-align: center;
+      padding: 2px 4px 8px;
+    }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <header>
+      <h1>DUAS TRILHAS • TIMER</h1>
+      <span class="badge-total" id="totalBadge">Total: 45 min</span>
+    </header>
+
+    <div class="timer-card" id="timerCard">
+      <div class="phase-label" id="phaseLabel">BLOCO 1 DE 5</div>
+      <div class="phase-name" id="phaseName">Chamada (Slide A)</div>
+      <div class="time-display" id="timeDisplay">05:00</div>
+      <div class="progress-wrap">
+        <div class="progress-bar" id="progressBar"></div>
+      </div>
+      <div class="next-info" id="nextInfo">Próximo: Pendências (5 min)</div>
+      <div class="bg-pill" id="bgPill">
+        <span class="bg-dot"></span>
+        <span id="bgPillText">Áudio em segundo plano: inativo</span>
+      </div>
+    </div>
+
+    <div class="controls">
+      <button class="btn-primary" id="startPauseBtn" onclick="toggleStartPause()">Iniciar</button>
+      <button onclick="skipBlock()" title="Pular para o próximo bloco">Pular ⏭</button>
+      <button onclick="resetAll()" title="Reiniciar aula completa">Zerar</button>
+    </div>
+
+    <div class="settings-bar">
+      <div class="alert-modes">
+        <span>Alerta:</span>
+        <div class="mode-group">
+          <button class="mode-btn" data-mode="beep" onclick="setAlertMode('beep')">Bip</button>
+          <button class="mode-btn" data-mode="vibrate" onclick="setAlertMode('vibrate')">Vibração</button>
+          <button class="mode-btn selected" data-mode="both" onclick="setAlertMode('both')">Ambos</button>
+        </div>
+      </div>
+      <div class="test-row">
+        <span id="statusText">Pronto para iniciar.</span>
+        <button class="btn-small" onclick="triggerAlert(false)">Testar alerta</button>
+      </div>
+    </div>
+
+    <div class="blocks-section">
+      <div class="blocks-header">
+        <h2>Blocos da Aula (editáveis em min)</h2>
+        <button class="btn-small" onclick="restoreDefaults()">Restaurar padrão</button>
+      </div>
+      <div id="blocksList"></div>
+    </div>
+
+    <p class="note">
+      <strong>Modo Player ativo:</strong> ao iniciar, um áudio silencioso em loop mantém a aba ativa em segundo plano e exibe os controles (<em>Pausar</em>, <em>Pular</em> e nome do bloco) na tela de bloqueio via Media Session API. Se o navegador bloquear algum recurso em arquivo local (<code>file://</code>), hospedar no GitHub Pages resolve.
+    </p>
+  </div>
+
+  <!-- Elementos de áudio reais (melhor suporte em segundo plano do que AudioContext isolado) -->
+  <audio id="keepAliveAudio" loop preload="auto" playsinline></audio>
+  <audio id="beepAudio" preload="auto" playsinline></audio>
+
+  <script>
+    const DEFAULT_BLOCKS = [
+      { name: 'Chamada (Slide A)', minutes: 5 },
+      { name: 'Pendências', minutes: 5 },
+      { name: 'Exposição (Slides B e C)', minutes: 10 },
+      { name: 'Duas Trilhas (Slide D)', minutes: 20 },
+      { name: 'Gabarito e Vistos (Slide E)', minutes: 5 }
+    ];
+
+    let blocks = loadBlocks();
+    let alertMode = localStorage.getItem('dt_alert_mode') || 'both';
+    let currentIndex = 0;
+    let remainingMs = blocks[0].minutes * 60 * 1000;
+    let targetEndTime = null;
+    let isRunning = false;
+    let isFinished = false;
+    let tickInterval = null;
+    let keepAliveActive = false;
+    let lastMediaUpdateSec = -1;
+
+    const keepAliveAudio = document.getElementById('keepAliveAudio');
+    const beepAudio = document.getElementById('beepAudio');
+
+    // Gera WAV PCM 16-bit mono em memória (100% offline, sem arquivos externos)
+    function createWavBlobUrl(durationSec, tones = []) {
+      const sampleRate = 22050;
+      const numSamples = Math.floor(sampleRate * durationSec);
+      const buffer = new ArrayBuffer(44 + numSamples * 2);
+      const view = new DataView(buffer);
+
+      function writeStr(offset, str) {
+        for (let i = 0; i < str.length; i++) view.setUint8(offset + i, str.charCodeAt(i));
+      }
+
+      writeStr(0, 'RIFF');
+      view.setUint32(4, 36 + numSamples * 2, true);
+      writeStr(8, 'WAVE');
+      writeStr(12, 'fmt ');
+      view.setUint32(16, 16, true);
+      view.setUint16(20, 1, true); // PCM
+      view.setUint16(22, 1, true); // Mono
+      view.setUint32(24, sampleRate, true);
+      view.setUint32(28, sampleRate * 2, true);
+      view.setUint16(32, 2, true);
+      view.setUint16(34, 16, true);
+      writeStr(36, 'data');
+      view.setUint32(40, numSamples * 2, true);
+
+      for (let i = 0; i < numSamples; i++) {
+        const t = i / sampleRate;
+        let sample = 0;
+        for (const tone of tones) {
+          if (t >= tone.start && t <= tone.start + tone.dur) {
+            const localT = t - tone.start;
+            // Envelope suave para evitar estalos
+            const attack = Math.min(1, localT / 0.015);
+            const release = Math.min(1, (tone.dur - localT) / 0.03);
+            const env = attack * release;
+            sample += Math.sin(2 * Math.PI * tone.freq * localT) * 0.45 * env;
+          }
+        }
+        const clamped = Math.max(-1, Math.min(1, sample));
+        view.setInt16(44 + i * 2, clamped * 32767, true);
+      }
+
+      return URL.createObjectURL(new Blob([buffer], { type: 'audio/wav' }));
+    }
+
+    const silentUrl = createWavBlobUrl(2.0, []); // 2s de silêncio puro em loop
+    const beepBlockUrl = createWavBlobUrl(0.65, [
+      { start: 0.0, dur: 0.18, freq: 880 },
+      { start: 0.24, dur: 0.24, freq: 1046.5 }
+    ]);
+    const beepFinalUrl = createWavBlobUrl(1.3, [
+      { start: 0.0, dur: 0.22, freq: 880 },
+      { start: 0.28, dur: 0.22, freq: 880 },
+      { start: 0.56, dur: 0.55, freq: 1174.6 }
+    ]);
+
+    keepAliveAudio.src = silentUrl;
+    keepAliveAudio.volume = 0.01;
+    beepAudio.src = beepBlockUrl;
+
+    function loadBlocks() {
+      try {
+        const saved = localStorage.getItem('dt_blocks_v1');
+        if (saved) {
+          const parsed = JSON.parse(saved);
+          if (Array.isArray(parsed) && parsed.length === 5) return parsed;
+        }
+      } catch (e) {}
+      return JSON.parse(JSON.stringify(DEFAULT_BLOCKS));
+    }
+
+    function saveBlocks() {
+      localStorage.setItem('dt_blocks_v1', JSON.stringify(blocks));
+      updateTotalBadge();
+    }
+
+    function setBgStatus(active, text) {
+      keepAliveActive = active;
+      const pill = document.getElementById('bgPill');
+      const pillText = document.getElementById('bgPillText');
+      pill.classList.toggle('on', active);
+      pillText.textContent = text;
+    }
+
+    async function startKeepAlive() {
+      try {
+        await keepAliveAudio.play();
+        setBgStatus(true, 'Áudio em segundo plano: ativo');
+        setupMediaSession();
+        updateMediaSession(true);
+      } catch (err) {
+        setBgStatus(false, 'Áudio em segundo plano: bloqueado pelo navegador');
+      }
+    }
+
+    function stopKeepAlive() {
+      try {
+        keepAliveAudio.pause();
+      } catch (e) {}
+      setBgStatus(false, 'Áudio em segundo plano: pausado');
+      if ('mediaSession' in navigator) {
+        navigator.mediaSession.playbackState = 'paused';
+      }
+    }
+
+    function playBeep(isFinal = false) {
+      try {
+        beepAudio.src = isFinal ? beepFinalUrl : beepBlockUrl;
+        beepAudio.currentTime = 0;
+        const playPromise = beepAudio.play();
+        if (playPromise !== undefined) {
+          playPromise.catch(() => {});
+        }
+      } catch (e) {}
+    }
+
+    function doVibrate(isFinal = false) {
+      if ('vibrate' in navigator) {
+        navigator.vibrate(isFinal ? [300, 120, 300, 120, 500] : [250, 120, 250]);
+      }
+    }
+
+    function triggerAlert(isFinal = false) {
+      if (alertMode === 'beep' || alertMode === 'both') playBeep(isFinal);
+      if (alertMode === 'vibrate' || alertMode === 'both') doVibrate(isFinal);
+    }
+
+    function setupMediaSession() {
+      if (!('mediaSession' in navigator)) return;
+      try {
+        navigator.mediaSession.setActionHandler('play', () => {
+          if (!isRunning) toggleStartPause();
+        });
+        navigator.mediaSession.setActionHandler('pause', () => {
+          if (isRunning) toggleStartPause();
+        });
+        navigator.mediaSession.setActionHandler('nexttrack', () => {
+          skipBlock();
+        });
+        navigator.mediaSession.setActionHandler('previoustrack', () => {
+          prevBlock();
+        });
+        navigator.mediaSession.setActionHandler('stop', () => {
+          resetAll();
+        });
+      } catch (e) {}
+    }
+
+    function updateMediaSession(force = false) {
+      if (!('mediaSession' in navigator)) return;
+      const totalSec = Math.max(0, Math.ceil(remainingMs / 1000));
+      if (!force && totalSec === lastMediaUpdateSec) return;
+      lastMediaUpdateSec = totalSec;
+
+      try {
+        if (isFinished) {
+          navigator.mediaSession.metadata = new MediaMetadata({
+            title: 'Aula Concluída',
+            artist: 'Cronômetro Duas Trilhas',
+            album: 'Tempo encerrado'
+          });
+          navigator.mediaSession.playbackState = 'paused';
+        } else {
+          const current = blocks[currentIndex];
+          const durationSec = Math.max(1, current.minutes * 60);
+          const elapsedSec = Math.min(durationSec, Math.max(0, durationSec - totalSec));
+          navigator.mediaSession.metadata = new MediaMetadata({
+            title: current.name,
+            artist: `Bloco ${currentIndex + 1} de ${blocks.length} • ${formatTime(remainingMs)}`,
+            album: 'Cronômetro Duas Trilhas'
+          });
+          navigator.mediaSession.playbackState = isRunning ? 'playing' : 'paused';
+          if (typeof navigator.mediaSession.setPositionState === 'function') {
+            navigator.mediaSession.setPositionState({
+              duration: durationSec,
+              playbackRate: 1,
+              position: elapsedSec
+            });
+          }
+        }
+      } catch (e) {}
+    }
+
+    function setAlertMode(mode) {
+      alertMode = mode;
+      localStorage.setItem('dt_alert_mode', mode);
+      document.querySelectorAll('.mode-btn').forEach(btn => {
+        btn.classList.toggle('selected', btn.dataset.mode === mode);
+      });
+    }
+
+    function formatTime(ms) {
+      const totalSec = Math.max(0, Math.ceil(ms / 1000));
+      const min = Math.floor(totalSec / 60);
+      const sec = totalSec % 60;
+      return String(min).padStart(2, '0') + ':' + String(sec).padStart(2, '0');
+    }
+
+    function updateTotalBadge() {
+      const total = blocks.reduce((acc, b) => acc + (Number(b.minutes) || 0), 0);
+      document.getElementById('totalBadge').textContent = `Total: ${total} min`;
+    }
+
+    function renderBlocks() {
+      const list = document.getElementById('blocksList');
+      list.innerHTML = '';
+
+      blocks.forEach((b, idx) => {
+        const row = document.createElement('div');
+        row.className = 'block-item' +
+          (idx === currentIndex && !isFinished ? ' current' : '') +
+          (idx < currentIndex || isFinished ? ' done' : '');
+
+        row.innerHTML = `
+          <div class="block-index">${idx + 1}</div>
+          <input type="text" value="${b.name.replace(/"/g, '&quot;')}" aria-label="Nome do bloco ${idx + 1}" />
+          <input type="number" min="1" max="120" step="1" value="${b.minutes}" aria-label="Minutos do bloco ${idx + 1}" />
+          <button class="btn-go" title="Ir para este bloco">▶</button>
+        `;
+
+        const nameInput = row.querySelector('input[type="text"]');
+        const minInput = row.querySelector('input[type="number"]');
+        const goBtn = row.querySelector('.btn-go');
+
+        nameInput.addEventListener('change', () => {
+          blocks[idx].name = nameInput.value.trim() || `Bloco ${idx + 1}`;
+          saveBlocks();
+          updateUI();
+          updateMediaSession(true);
+        });
+
+        minInput.addEventListener('change', () => {
+          let val = parseInt(minInput.value, 10);
+          if (isNaN(val) || val < 1) val = 1;
+          if (val > 120) val = 120;
+          minInput.value = val;
+          blocks[idx].minutes = val;
+          saveBlocks();
+          if (idx === currentIndex && !isRunning) {
+            remainingMs = val * 60 * 1000;
+          }
+          updateUI();
+          updateMediaSession(true);
+        });
+
+        goBtn.addEventListener('click', () => jumpToBlock(idx));
+        list.appendChild(row);
+      });
+
+      updateTotalBadge();
+    }
+
+    function updateUI() {
+      const card = document.getElementById('timerCard');
+      const startBtn = document.getElementById('startPauseBtn');
+      const timeDisplay = document.getElementById('timeDisplay');
+      const phaseLabel = document.getElementById('phaseLabel');
+      const phaseName = document.getElementById('phaseName');
+      const progressBar = document.getElementById('progressBar');
+      const nextInfo = document.getElementById('nextInfo');
+      const statusText = document.getElementById('statusText');
+
+      card.classList.toggle('active', isRunning && !isFinished);
+      card.classList.toggle('finished', isFinished);
+
+      if (isFinished) {
+        phaseLabel.textContent = 'AULA CONCLUÍDA';
+        phaseName.textContent = 'Tempo encerrado';
+        timeDisplay.textContent = '00:00';
+        progressBar.style.width = '100%';
+        nextInfo.textContent = 'Toque em Zerar para iniciar a próxima turma.';
+        startBtn.textContent = 'Reiniciar';
+        startBtn.classList.remove('paused-state');
+        statusText.textContent = 'Finalizado.';
+        document.title = '00:00 • Aula Concluída';
+      } else {
+        const current = blocks[currentIndex];
+        const totalBlockMs = current.minutes * 60 * 1000;
+        const pct = Math.min(100, Math.max(0, ((totalBlockMs - remainingMs) / totalBlockMs) * 100));
+
+        phaseLabel.textContent = `BLOCO ${currentIndex + 1} DE ${blocks.length}`;
+        phaseName.textContent = current.name;
+        const formatted = formatTime(remainingMs);
+        timeDisplay.textContent = formatted;
+        progressBar.style.width = pct + '%';
+
+        if (currentIndex < blocks.length - 1) {
+          const nxt = blocks[currentIndex + 1];
+          nextInfo.textContent = `Próximo: ${nxt.name} (${nxt.minutes} min)`;
+        } else {
+          nextInfo.textContent = 'Último bloco da aula.';
+        }
+
+        if (isRunning) {
+          startBtn.textContent = 'Pausar';
+          startBtn.classList.add('paused-state');
+          statusText.textContent = 'Em andamento...';
+          document.title = `${formatted} • ${current.name}`;
+        } else {
+          startBtn.textContent = remainingMs < totalBlockMs ? 'Continuar' : 'Iniciar';
+          startBtn.classList.remove('paused-state');
+          statusText.textContent = remainingMs < totalBlockMs ? 'Pausado.' : 'Pronto para iniciar.';
+          document.title = 'Cronômetro Duas Trilhas';
+        }
+      }
+
+      document.querySelectorAll('.block-item').forEach((row, idx) => {
+        row.classList.toggle('current', idx === currentIndex && !isFinished);
+        row.classList.toggle('done', idx < currentIndex || isFinished);
+      });
+
+      updateMediaSession(false);
+    }
+
+    function advanceBlock() {
+      if (currentIndex < blocks.length - 1) {
+        currentIndex++;
+        remainingMs = blocks[currentIndex].minutes * 60 * 1000;
+        targetEndTime = Date.now() + remainingMs;
+        triggerAlert(false);
+      } else {
+        isFinished = true;
+        isRunning = false;
+        remainingMs = 0;
+        targetEndTime = null;
+        clearInterval(tickInterval);
+        stopKeepAlive();
+        triggerAlert(true);
+      }
+      renderBlocks();
+      updateUI();
+      updateMediaSession(true);
+    }
+
+    function tick() {
+      if (!isRunning || targetEndTime === null) return;
+      remainingMs = targetEndTime - Date.now();
+      if (remainingMs <= 0) {
+        advanceBlock();
+        return;
+      }
+      updateUI();
+    }
+
+    function toggleStartPause() {
+      if (isFinished) {
+        resetAll();
+        return;
+      }
+      if (isRunning) {
+        remainingMs = Math.max(0, targetEndTime - Date.now());
+        isRunning = false;
+        targetEndTime = null;
+        clearInterval(tickInterval);
+        stopKeepAlive();
+      } else {
+        isRunning = true;
+        targetEndTime = Date.now() + remainingMs;
+        clearInterval(tickInterval);
+        tickInterval = setInterval(tick, 250);
+        startKeepAlive();
+      }
+      updateUI();
+      updateMediaSession(true);
+    }
+
+    function skipBlock() {
+      if (isFinished) return;
+      if (currentIndex < blocks.length - 1) {
+        currentIndex++;
+        remainingMs = blocks[currentIndex].minutes * 60 * 1000;
+        if (isRunning) targetEndTime = Date.now() + remainingMs;
+      } else {
+        isFinished = true;
+        isRunning = false;
+        remainingMs = 0;
+        targetEndTime = null;
+        clearInterval(tickInterval);
+        stopKeepAlive();
+      }
+      renderBlocks();
+      updateUI();
+      updateMediaSession(true);
+    }
+
+    function prevBlock() {
+      isFinished = false;
+      if (currentIndex > 0) {
+        currentIndex--;
+      }
+      remainingMs = blocks[currentIndex].minutes * 60 * 1000;
+      if (isRunning) targetEndTime = Date.now() + remainingMs;
+      renderBlocks();
+      updateUI();
+      updateMediaSession(true);
+    }
+
+    function jumpToBlock(idx) {
+      isFinished = false;
+      currentIndex = idx;
+      remainingMs = blocks[idx].minutes * 60 * 1000;
+      if (isRunning) {
+        targetEndTime = Date.now() + remainingMs;
+      }
+      renderBlocks();
+      updateUI();
+      updateMediaSession(true);
+    }
+
+    function resetAll() {
+      isRunning = false;
+      isFinished = false;
+      targetEndTime = null;
+      clearInterval(tickInterval);
+      stopKeepAlive();
+      setBgStatus(false, 'Áudio em segundo plano: inativo');
+      currentIndex = 0;
+      remainingMs = blocks[0].minutes * 60 * 1000;
+      renderBlocks();
+      updateUI();
+      updateMediaSession(true);
+    }
+
+    function restoreDefaults() {
+      blocks = JSON.parse(JSON.stringify(DEFAULT_BLOCKS));
+      saveBlocks();
+      resetAll();
+    }
+
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible' && isRunning) {
+        tick();
+      }
+    });
+
+    setAlertMode(alertMode);
+    renderBlocks();
+    updateUI();
+    setupMediaSession();
+  </script>
+</body>
+</html>
