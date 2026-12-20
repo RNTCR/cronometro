@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>Cronômetro Duas Trilhas — 45 min</title>
+  <title>Cronômetro Duas Trilhas — 45 min (v3)</title>
   <style>
     :root {
       --bg: #1E2229;
@@ -344,7 +344,7 @@
 <body>
   <div class="app">
     <header>
-      <h1>DUAS TRILHAS • TIMER</h1>
+      <h1>DUAS TRILHAS • TIMER v3</h1>
       <span class="badge-total" id="totalBadge">Total: 45 min</span>
     </header>
 
@@ -358,7 +358,7 @@
       <div class="next-info" id="nextInfo">Próximo: Pendências (5 min)</div>
       <div class="bg-pill" id="bgPill">
         <span class="bg-dot"></span>
-        <span id="bgPillText">Áudio em segundo plano: inativo</span>
+        <span id="bgPillText">Áudio único contínuo: pronto</span>
       </div>
     </div>
 
@@ -373,13 +373,13 @@
         <span>Alerta:</span>
         <div class="mode-group">
           <button class="mode-btn" data-mode="beep" onclick="setAlertMode('beep')">Bip</button>
-          <button class="mode-btn" data-mode="vibrate" onclick="setAlertMode('vibrate')">Vibração</button>
+          <button class="mode-btn" data-mode="vibrate" onclick="setAlertMode('vibrate')">Vibração*</button>
           <button class="mode-btn selected" data-mode="both" onclick="setAlertMode('both')">Ambos</button>
         </div>
       </div>
       <div class="test-row">
         <span id="statusText">Pronto para iniciar.</span>
-        <button class="btn-small" onclick="triggerAlert(false)">Testar alerta</button>
+        <button class="btn-small" onclick="testAlert()">Testar alerta</button>
       </div>
     </div>
 
@@ -392,13 +392,15 @@
     </div>
 
     <p class="note">
-      <strong>Modo Player ativo:</strong> ao iniciar, um áudio silencioso em loop mantém a aba ativa em segundo plano e exibe os controles (<em>Pausar</em>, <em>Pular</em> e nome do bloco) na tela de bloqueio via Media Session API. Se o navegador bloquear algum recurso em arquivo local (<code>file://</code>), hospedar no GitHub Pages resolve.
+      <strong>Motor de Faixa Única (v3):</strong> todos os bips da aula são gravados dentro de <strong>um único arquivo de áudio</strong> na memória. Mesmo que você troque de aba, abra outro aplicativo ou bloqueie a tela, o player nativo do celular continua tocando e dispara cada bip no segundo exato — sem depender do JavaScript em segundo plano.<br />
+      *A vibração (<code>vibrate</code>) é bloqueada pelo Android em páginas em segundo plano ou com tela bloqueada; com a tela aberta ela funciona normalmente.
     </p>
   </div>
 
-  <!-- Elementos de áudio reais (melhor suporte em segundo plano do que AudioContext isolado) -->
-  <audio id="keepAliveAudio" loop preload="auto" playsinline></audio>
-  <audio id="beepAudio" preload="auto" playsinline></audio>
+  <!-- Faixa única da aula inteira (com todos os bips embutidos) -->
+  <audio id="masterAudio" preload="auto" playsinline></audio>
+  <!-- Áudio separado apenas para o botão "Testar alerta" -->
+  <audio id="testBeepAudio" preload="auto" playsinline></audio>
 
   <script>
     const DEFAULT_BLOCKS = [
@@ -409,79 +411,155 @@
       { name: 'Gabarito e Vistos (Slide E)', minutes: 5 }
     ];
 
+    const SAMPLE_RATE = 8000; // 8 kHz 8-bit mono: 45 min = ~21 MB, instantâneo e leve
     let blocks = loadBlocks();
     let alertMode = localStorage.getItem('dt_alert_mode') || 'both';
     let currentIndex = 0;
-    let remainingMs = blocks[0].minutes * 60 * 1000;
-    let targetEndTime = null;
     let isRunning = false;
     let isFinished = false;
-    let tickInterval = null;
-    let keepAliveActive = false;
+    let lastTransitionIndex = -1;
     let lastMediaUpdateSec = -1;
+    let tickInterval = null;
+    let masterBlobUrl = null;
+    let masterAudioDirty = true;
 
-    const keepAliveAudio = document.getElementById('keepAliveAudio');
-    const beepAudio = document.getElementById('beepAudio');
+    const masterAudio = document.getElementById('masterAudio');
+    const testBeepAudio = document.getElementById('testBeepAudio');
 
-    // Gera WAV PCM 16-bit mono em memória (100% offline, sem arquivos externos)
-    function createWavBlobUrl(durationSec, tones = []) {
-      const sampleRate = 22050;
-      const numSamples = Math.floor(sampleRate * durationSec);
-      const buffer = new ArrayBuffer(44 + numSamples * 2);
+    function getBlockStartSec(idx) {
+      let sum = 0;
+      for (let i = 0; i < idx; i++) sum += (Number(blocks[i].minutes) || 1) * 60;
+      return sum;
+    }
+
+    function getTotalLessonSec() {
+      return getBlockStartSec(blocks.length);
+    }
+
+    function getBlockIndexAtTime(sec) {
+      let acc = 0;
+      for (let i = 0; i < blocks.length; i++) {
+        acc += (Number(blocks[i].minutes) || 1) * 60;
+        if (sec < acc) return i;
+      }
+      return blocks.length - 1;
+    }
+
+    function writeToneToUint8(data, startSec, durationSec, freqHz, amp = 0.75) {
+      const startSample = Math.max(0, Math.floor(startSec * SAMPLE_RATE));
+      const endSample = Math.min(data.length, Math.floor((startSec + durationSec) * SAMPLE_RATE));
+      const totalSamples = endSample - startSample;
+      if (totalSamples <= 0) return;
+
+      const attackSamples = Math.min(Math.floor(0.015 * SAMPLE_RATE), totalSamples >> 2);
+      const releaseSamples = Math.min(Math.floor(0.03 * SAMPLE_RATE), totalSamples >> 2);
+
+      for (let i = 0; i < totalSamples; i++) {
+        const t = i / SAMPLE_RATE;
+        let env = 1;
+        if (i < attackSamples) env = i / attackSamples;
+        else if (i > totalSamples - releaseSamples) env = (totalSamples - i) / releaseSamples;
+
+        const val = Math.sin(2 * Math.PI * freqHz * t) * amp * env;
+        const mixed = (data[startSample + i] - 128) / 127 + val;
+        const clamped = Math.max(-1, Math.min(1, mixed));
+        data[startSample + i] = Math.round(128 + clamped * 127);
+      }
+    }
+
+    // Constrói UM único WAV 8-bit mono contendo toda a aula + todos os bips embutidos
+    function buildWavBlob(totalSec, includeBlockBeeps = true) {
+      const numSamples = Math.floor(totalSec * SAMPLE_RATE);
+      const buffer = new ArrayBuffer(44 + numSamples);
       const view = new DataView(buffer);
+      const data = new Uint8Array(buffer, 44, numSamples);
+      data.fill(128); // Silêncio PCM 8-bit unsigned
 
       function writeStr(offset, str) {
         for (let i = 0; i < str.length; i++) view.setUint8(offset + i, str.charCodeAt(i));
       }
 
       writeStr(0, 'RIFF');
-      view.setUint32(4, 36 + numSamples * 2, true);
+      view.setUint32(4, 36 + numSamples, true);
       writeStr(8, 'WAVE');
       writeStr(12, 'fmt ');
       view.setUint32(16, 16, true);
       view.setUint16(20, 1, true); // PCM
       view.setUint16(22, 1, true); // Mono
-      view.setUint32(24, sampleRate, true);
-      view.setUint32(28, sampleRate * 2, true);
-      view.setUint16(32, 2, true);
-      view.setUint16(34, 16, true);
+      view.setUint32(24, SAMPLE_RATE, true);
+      view.setUint32(28, SAMPLE_RATE, true);
+      view.setUint16(32, 1, true);
+      view.setUint16(34, 8, true); // 8-bit
       writeStr(36, 'data');
-      view.setUint32(40, numSamples * 2, true);
+      view.setUint32(40, numSamples, true);
 
-      for (let i = 0; i < numSamples; i++) {
-        const t = i / sampleRate;
-        let sample = 0;
-        for (const tone of tones) {
-          if (t >= tone.start && t <= tone.start + tone.dur) {
-            const localT = t - tone.start;
-            // Envelope suave para evitar estalos
-            const attack = Math.min(1, localT / 0.015);
-            const release = Math.min(1, (tone.dur - localT) / 0.03);
-            const env = attack * release;
-            sample += Math.sin(2 * Math.PI * tone.freq * localT) * 0.45 * env;
+      if (includeBlockBeeps) {
+        let elapsed = 0;
+        for (let i = 0; i < blocks.length; i++) {
+          elapsed += (Number(blocks[i].minutes) || 1) * 60;
+          const isLast = (i === blocks.length - 1);
+          if (isLast) {
+            // Bip final triplo (bem audível no encerramento)
+            const t0 = Math.max(0, totalSec - 1.5);
+            writeToneToUint8(data, t0, 0.22, 880, 0.85);
+            writeToneToUint8(data, t0 + 0.30, 0.22, 880, 0.85);
+            writeToneToUint8(data, t0 + 0.60, 0.65, 1174.6, 0.90);
+          } else {
+            // Bip duplo de troca de bloco
+            const t0 = Math.max(0, elapsed - 0.05);
+            writeToneToUint8(data, t0, 0.20, 880, 0.82);
+            writeToneToUint8(data, t0 + 0.26, 0.30, 1046.5, 0.85);
           }
         }
-        const clamped = Math.max(-1, Math.min(1, sample));
-        view.setInt16(44 + i * 2, clamped * 32767, true);
       }
 
-      return URL.createObjectURL(new Blob([buffer], { type: 'audio/wav' }));
+      return new Blob([buffer], { type: 'audio/wav' });
     }
 
-    const silentUrl = createWavBlobUrl(2.0, []); // 2s de silêncio puro em loop
-    const beepBlockUrl = createWavBlobUrl(0.65, [
-      { start: 0.0, dur: 0.18, freq: 880 },
-      { start: 0.24, dur: 0.24, freq: 1046.5 }
-    ]);
-    const beepFinalUrl = createWavBlobUrl(1.3, [
-      { start: 0.0, dur: 0.22, freq: 880 },
-      { start: 0.28, dur: 0.22, freq: 880 },
-      { start: 0.56, dur: 0.55, freq: 1174.6 }
-    ]);
+    // Cria faixa curta de teste
+    function initTestBeep() {
+      const dur = 0.8;
+      const numSamples = Math.floor(dur * SAMPLE_RATE);
+      const buffer = new ArrayBuffer(44 + numSamples);
+      const view = new DataView(buffer);
+      const data = new Uint8Array(buffer, 44, numSamples);
+      data.fill(128);
 
-    keepAliveAudio.src = silentUrl;
-    keepAliveAudio.volume = 0.01;
-    beepAudio.src = beepBlockUrl;
+      const writeStr = (o, s) => { for (let i = 0; i < s.length; i++) view.setUint8(o + i, s.charCodeAt(i)); };
+      writeStr(0, 'RIFF');
+      view.setUint32(4, 36 + numSamples, true);
+      writeStr(8, 'WAVE');
+      writeStr(12, 'fmt ');
+      view.setUint32(16, 16, true);
+      view.setUint16(20, 1, true);
+      view.setUint16(22, 1, true);
+      view.setUint32(24, SAMPLE_RATE, true);
+      view.setUint32(28, SAMPLE_RATE, true);
+      view.setUint16(32, 1, true);
+      view.setUint16(34, 8, true);
+      writeStr(36, 'data');
+      view.setUint32(40, numSamples, true);
+
+      writeToneToUint8(data, 0.02, 0.20, 880, 0.82);
+      writeToneToUint8(data, 0.28, 0.30, 1046.5, 0.85);
+      testBeepAudio.src = URL.createObjectURL(new Blob([buffer], { type: 'audio/wav' }));
+    }
+
+    function ensureMasterTrackReady() {
+      if (!masterAudioDirty && masterBlobUrl) return;
+      const totalSec = getTotalLessonSec() + 2; // +2s de folga para tocar o bip final completo
+      const includeBeeps = (alertMode === 'beep' || alertMode === 'both');
+      const prevTime = masterAudio.currentTime || 0;
+      if (masterBlobUrl) URL.revokeObjectURL(masterBlobUrl);
+      masterBlobUrl = URL.createObjectURL(buildWavBlob(totalSec, includeBeeps));
+      masterAudio.src = masterBlobUrl;
+      masterAudio.volume = 1.0;
+      masterAudio.load();
+      if (prevTime > 0 && prevTime < totalSec) {
+        try { masterAudio.currentTime = prevTime; } catch (e) {}
+      }
+      masterAudioDirty = false;
+    }
 
     function loadBlocks() {
       try {
@@ -500,54 +578,26 @@
     }
 
     function setBgStatus(active, text) {
-      keepAliveActive = active;
       const pill = document.getElementById('bgPill');
       const pillText = document.getElementById('bgPillText');
       pill.classList.toggle('on', active);
       pillText.textContent = text;
     }
 
-    async function startKeepAlive() {
-      try {
-        await keepAliveAudio.play();
-        setBgStatus(true, 'Áudio em segundo plano: ativo');
-        setupMediaSession();
-        updateMediaSession(true);
-      } catch (err) {
-        setBgStatus(false, 'Áudio em segundo plano: bloqueado pelo navegador');
-      }
-    }
-
-    function stopKeepAlive() {
-      try {
-        keepAliveAudio.pause();
-      } catch (e) {}
-      setBgStatus(false, 'Áudio em segundo plano: pausado');
-      if ('mediaSession' in navigator) {
-        navigator.mediaSession.playbackState = 'paused';
-      }
-    }
-
-    function playBeep(isFinal = false) {
-      try {
-        beepAudio.src = isFinal ? beepFinalUrl : beepBlockUrl;
-        beepAudio.currentTime = 0;
-        const playPromise = beepAudio.play();
-        if (playPromise !== undefined) {
-          playPromise.catch(() => {});
-        }
-      } catch (e) {}
-    }
-
     function doVibrate(isFinal = false) {
-      if ('vibrate' in navigator) {
+      if ((alertMode === 'vibrate' || alertMode === 'both') && 'vibrate' in navigator) {
         navigator.vibrate(isFinal ? [300, 120, 300, 120, 500] : [250, 120, 250]);
       }
     }
 
-    function triggerAlert(isFinal = false) {
-      if (alertMode === 'beep' || alertMode === 'both') playBeep(isFinal);
-      if (alertMode === 'vibrate' || alertMode === 'both') doVibrate(isFinal);
+    function testAlert() {
+      if (alertMode === 'beep' || alertMode === 'both') {
+        try {
+          testBeepAudio.currentTime = 0;
+          testBeepAudio.play().catch(() => {});
+        } catch (e) {}
+      }
+      doVibrate(false);
     }
 
     function setupMediaSession() {
@@ -559,23 +609,17 @@
         navigator.mediaSession.setActionHandler('pause', () => {
           if (isRunning) toggleStartPause();
         });
-        navigator.mediaSession.setActionHandler('nexttrack', () => {
-          skipBlock();
-        });
-        navigator.mediaSession.setActionHandler('previoustrack', () => {
-          prevBlock();
-        });
-        navigator.mediaSession.setActionHandler('stop', () => {
-          resetAll();
-        });
+        navigator.mediaSession.setActionHandler('nexttrack', () => skipBlock());
+        navigator.mediaSession.setActionHandler('previoustrack', () => prevBlock());
+        navigator.mediaSession.setActionHandler('stop', () => resetAll());
       } catch (e) {}
     }
 
-    function updateMediaSession(force = false) {
+    function updateMediaSession(remainingSec, force = false) {
       if (!('mediaSession' in navigator)) return;
-      const totalSec = Math.max(0, Math.ceil(remainingMs / 1000));
-      if (!force && totalSec === lastMediaUpdateSec) return;
-      lastMediaUpdateSec = totalSec;
+      const secInt = Math.max(0, Math.ceil(remainingSec));
+      if (!force && secInt === lastMediaUpdateSec) return;
+      lastMediaUpdateSec = secInt;
 
       try {
         if (isFinished) {
@@ -587,11 +631,11 @@
           navigator.mediaSession.playbackState = 'paused';
         } else {
           const current = blocks[currentIndex];
-          const durationSec = Math.max(1, current.minutes * 60);
-          const elapsedSec = Math.min(durationSec, Math.max(0, durationSec - totalSec));
+          const durationSec = Math.max(1, (Number(current.minutes) || 1) * 60);
+          const elapsedSec = Math.min(durationSec, Math.max(0, durationSec - secInt));
           navigator.mediaSession.metadata = new MediaMetadata({
             title: current.name,
-            artist: `Bloco ${currentIndex + 1} de ${blocks.length} • ${formatTime(remainingMs)}`,
+            artist: `Bloco ${currentIndex + 1} de ${blocks.length} • ${formatTime(secInt)}`,
             album: 'Cronômetro Duas Trilhas'
           });
           navigator.mediaSession.playbackState = isRunning ? 'playing' : 'paused';
@@ -612,12 +656,19 @@
       document.querySelectorAll('.mode-btn').forEach(btn => {
         btn.classList.toggle('selected', btn.dataset.mode === mode);
       });
+      masterAudioDirty = true;
+      if (isRunning) {
+        const cur = masterAudio.currentTime;
+        ensureMasterTrackReady();
+        masterAudio.currentTime = cur;
+        masterAudio.play().catch(() => {});
+      }
     }
 
-    function formatTime(ms) {
-      const totalSec = Math.max(0, Math.ceil(ms / 1000));
-      const min = Math.floor(totalSec / 60);
-      const sec = totalSec % 60;
+    function formatTime(totalSec) {
+      const s = Math.max(0, Math.ceil(totalSec));
+      const min = Math.floor(s / 60);
+      const sec = s % 60;
       return String(min).padStart(2, '0') + ':' + String(sec).padStart(2, '0');
     }
 
@@ -650,8 +701,7 @@
         nameInput.addEventListener('change', () => {
           blocks[idx].name = nameInput.value.trim() || `Bloco ${idx + 1}`;
           saveBlocks();
-          updateUI();
-          updateMediaSession(true);
+          syncFromAudio(true);
         });
 
         minInput.addEventListener('change', () => {
@@ -661,11 +711,11 @@
           minInput.value = val;
           blocks[idx].minutes = val;
           saveBlocks();
-          if (idx === currentIndex && !isRunning) {
-            remainingMs = val * 60 * 1000;
+          masterAudioDirty = true;
+          if (!isRunning) {
+            currentIndex = Math.min(currentIndex, blocks.length - 1);
           }
-          updateUI();
-          updateMediaSession(true);
+          syncFromAudio(true);
         });
 
         goBtn.addEventListener('click', () => jumpToBlock(idx));
@@ -675,7 +725,31 @@
       updateTotalBadge();
     }
 
-    function updateUI() {
+    function syncFromAudio(forceMedia = false) {
+      const totalLessonSec = getTotalLessonSec();
+      const curTime = isFinished ? totalLessonSec : Math.min(totalLessonSec, masterAudio.currentTime || 0);
+
+      if (curTime >= totalLessonSec && totalLessonSec > 0 && isRunning) {
+        isFinished = true;
+        isRunning = false;
+        clearInterval(tickInterval);
+        setBgStatus(false, 'Faixa finalizada');
+        doVibrate(true);
+      }
+
+      const newIdx = getBlockIndexAtTime(curTime);
+      if (isRunning && lastTransitionIndex !== -1 && newIdx > lastTransitionIndex && !isFinished) {
+        doVibrate(false);
+      }
+      lastTransitionIndex = newIdx;
+      currentIndex = newIdx;
+
+      const blockStart = getBlockStartSec(currentIndex);
+      const blockDur = (Number(blocks[currentIndex].minutes) || 1) * 60;
+      const elapsedInBlock = Math.max(0, Math.min(blockDur, curTime - blockStart));
+      const remainingSec = Math.max(0, blockDur - elapsedInBlock);
+      const pct = Math.min(100, Math.max(0, (elapsedInBlock / blockDur) * 100));
+
       const card = document.getElementById('timerCard');
       const startBtn = document.getElementById('startPauseBtn');
       const timeDisplay = document.getElementById('timeDisplay');
@@ -700,12 +774,9 @@
         document.title = '00:00 • Aula Concluída';
       } else {
         const current = blocks[currentIndex];
-        const totalBlockMs = current.minutes * 60 * 1000;
-        const pct = Math.min(100, Math.max(0, ((totalBlockMs - remainingMs) / totalBlockMs) * 100));
-
+        const formatted = formatTime(remainingSec);
         phaseLabel.textContent = `BLOCO ${currentIndex + 1} DE ${blocks.length}`;
         phaseName.textContent = current.name;
-        const formatted = formatTime(remainingMs);
         timeDisplay.textContent = formatted;
         progressBar.style.width = pct + '%';
 
@@ -722,9 +793,9 @@
           statusText.textContent = 'Em andamento...';
           document.title = `${formatted} • ${current.name}`;
         } else {
-          startBtn.textContent = remainingMs < totalBlockMs ? 'Continuar' : 'Iniciar';
+          startBtn.textContent = curTime > 0 ? 'Continuar' : 'Iniciar';
           startBtn.classList.remove('paused-state');
-          statusText.textContent = remainingMs < totalBlockMs ? 'Pausado.' : 'Pronto para iniciar.';
+          statusText.textContent = curTime > 0 ? 'Pausado.' : 'Pronto para iniciar.';
           document.title = 'Cronômetro Duas Trilhas';
         }
       }
@@ -734,134 +805,111 @@
         row.classList.toggle('done', idx < currentIndex || isFinished);
       });
 
-      updateMediaSession(false);
+      updateMediaSession(remainingSec, forceMedia);
     }
 
-    function advanceBlock() {
-      if (currentIndex < blocks.length - 1) {
-        currentIndex++;
-        remainingMs = blocks[currentIndex].minutes * 60 * 1000;
-        targetEndTime = Date.now() + remainingMs;
-        triggerAlert(false);
-      } else {
-        isFinished = true;
-        isRunning = false;
-        remainingMs = 0;
-        targetEndTime = null;
-        clearInterval(tickInterval);
-        stopKeepAlive();
-        triggerAlert(true);
-      }
-      renderBlocks();
-      updateUI();
-      updateMediaSession(true);
-    }
-
-    function tick() {
-      if (!isRunning || targetEndTime === null) return;
-      remainingMs = targetEndTime - Date.now();
-      if (remainingMs <= 0) {
-        advanceBlock();
-        return;
-      }
-      updateUI();
-    }
-
-    function toggleStartPause() {
+    async function toggleStartPause() {
       if (isFinished) {
         resetAll();
         return;
       }
+
       if (isRunning) {
-        remainingMs = Math.max(0, targetEndTime - Date.now());
+        masterAudio.pause();
         isRunning = false;
-        targetEndTime = null;
         clearInterval(tickInterval);
-        stopKeepAlive();
+        setBgStatus(false, 'Áudio único contínuo: pausado');
+        syncFromAudio(true);
       } else {
-        isRunning = true;
-        targetEndTime = Date.now() + remainingMs;
-        clearInterval(tickInterval);
-        tickInterval = setInterval(tick, 250);
-        startKeepAlive();
+        ensureMasterTrackReady();
+        try {
+          await masterAudio.play();
+          isRunning = true;
+          clearInterval(tickInterval);
+          tickInterval = setInterval(() => syncFromAudio(false), 250);
+          setBgStatus(true, 'Áudio único contínuo: ativo');
+          setupMediaSession();
+          syncFromAudio(true);
+        } catch (err) {
+          setBgStatus(false, 'Toque novamente para liberar áudio');
+        }
       }
-      updateUI();
-      updateMediaSession(true);
-    }
-
-    function skipBlock() {
-      if (isFinished) return;
-      if (currentIndex < blocks.length - 1) {
-        currentIndex++;
-        remainingMs = blocks[currentIndex].minutes * 60 * 1000;
-        if (isRunning) targetEndTime = Date.now() + remainingMs;
-      } else {
-        isFinished = true;
-        isRunning = false;
-        remainingMs = 0;
-        targetEndTime = null;
-        clearInterval(tickInterval);
-        stopKeepAlive();
-      }
-      renderBlocks();
-      updateUI();
-      updateMediaSession(true);
-    }
-
-    function prevBlock() {
-      isFinished = false;
-      if (currentIndex > 0) {
-        currentIndex--;
-      }
-      remainingMs = blocks[currentIndex].minutes * 60 * 1000;
-      if (isRunning) targetEndTime = Date.now() + remainingMs;
-      renderBlocks();
-      updateUI();
-      updateMediaSession(true);
     }
 
     function jumpToBlock(idx) {
       isFinished = false;
       currentIndex = idx;
-      remainingMs = blocks[idx].minutes * 60 * 1000;
-      if (isRunning) {
-        targetEndTime = Date.now() + remainingMs;
-      }
+      lastTransitionIndex = idx;
+      ensureMasterTrackReady();
+      const targetSec = getBlockStartSec(idx);
+      masterAudio.currentTime = targetSec;
       renderBlocks();
-      updateUI();
-      updateMediaSession(true);
+      syncFromAudio(true);
+    }
+
+    function skipBlock() {
+      if (isFinished) return;
+      if (currentIndex < blocks.length - 1) {
+        jumpToBlock(currentIndex + 1);
+      } else {
+        isFinished = true;
+        isRunning = false;
+        masterAudio.pause();
+        clearInterval(tickInterval);
+        setBgStatus(false, 'Faixa finalizada');
+        renderBlocks();
+        syncFromAudio(true);
+      }
+    }
+
+    function prevBlock() {
+      isFinished = false;
+      jumpToBlock(Math.max(0, currentIndex - 1));
     }
 
     function resetAll() {
       isRunning = false;
       isFinished = false;
-      targetEndTime = null;
       clearInterval(tickInterval);
-      stopKeepAlive();
-      setBgStatus(false, 'Áudio em segundo plano: inativo');
+      masterAudio.pause();
+      if (!masterAudioDirty) {
+        try { masterAudio.currentTime = 0; } catch (e) {}
+      }
       currentIndex = 0;
-      remainingMs = blocks[0].minutes * 60 * 1000;
+      lastTransitionIndex = 0;
+      setBgStatus(false, 'Áudio único contínuo: pronto');
       renderBlocks();
-      updateUI();
-      updateMediaSession(true);
+      syncFromAudio(true);
     }
 
     function restoreDefaults() {
       blocks = JSON.parse(JSON.stringify(DEFAULT_BLOCKS));
       saveBlocks();
+      masterAudioDirty = true;
       resetAll();
     }
 
-    document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'visible' && isRunning) {
-        tick();
+    masterAudio.addEventListener('ended', () => {
+      if (isRunning) {
+        isFinished = true;
+        isRunning = false;
+        clearInterval(tickInterval);
+        setBgStatus(false, 'Faixa finalizada');
+        syncFromAudio(true);
       }
     });
 
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') {
+        syncFromAudio(true);
+      }
+    });
+
+    initTestBeep();
     setAlertMode(alertMode);
     renderBlocks();
-    updateUI();
     setupMediaSession();
+    syncFromAudio(true);
   </script>
 </body>
 </html>
